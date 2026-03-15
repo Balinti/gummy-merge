@@ -1,0 +1,1041 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Gummy Merge - Free HTML5 Game</title>
+<meta name="description" content="Play Gummy Merge - Swipe to pull and merge gummy numbers drawn by magnetic attraction.">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#1a0a2e">
+<link rel="canonical" href="https://balinti.github.io/gummy-merge/">
+<!-- Open Graph -->
+<meta property="og:type" content="website">
+<meta property="og:title" content="Gummy Merge - Free HTML5 Game">
+<meta property="og:description" content="Play Gummy Merge - Hold to magnet, release to drop. Merge matching gummies to climb the flavor ladder!">
+<meta property="og:url" content="https://balinti.github.io/gummy-merge/">
+<meta property="og:image" content="https://balinti.github.io/gummy-merge/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<!-- Twitter Card -->
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Gummy Merge - Free HTML5 Game">
+<meta name="twitter:description" content="Play Gummy Merge - Hold to magnet, release to drop. Merge matching gummies to climb the flavor ladder!">
+<meta name="twitter:image" content="https://balinti.github.io/gummy-merge/og.png">
+<!-- AdSense -->
+<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-4099346100621490" crossorigin="anonymous"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;background:#0d0620;font-family:'Segoe UI',Arial,sans-serif;color:#e0d0ff;overflow-x:hidden}
+body{display:flex;flex-direction:column;align-items:center;min-height:100vh}
+#game-wrap{position:relative;width:100%;max-width:420px;flex-shrink:0}
+#game-canvas{display:block;width:100%;height:100%;touch-action:none;cursor:none}
+#seo-content{width:100%;max-width:420px;padding:18px 16px 32px;color:#a090c0;font-size:13px;line-height:1.6}
+#seo-content h1{font-size:18px;color:#d0b8ff;margin-bottom:8px;font-weight:700}
+#seo-content h2{font-size:14px;color:#c0a8f0;margin:12px 0 4px;font-weight:600}
+#seo-content p{margin-bottom:6px}
+#seo-content ul{margin-left:16px;margin-bottom:6px}
+.faq-item{margin-bottom:10px}
+</style>
+</head>
+<body>
+<div id="game-wrap">
+  <canvas id="game-canvas"></canvas>
+</div>
+<section id="seo-content" aria-label="Game Info">
+  <h1>Gummy Merge</h1>
+  <p>A satisfying hyper-casual merge puzzle. Hold to activate your magnet, grab a gummy, and drop it onto a matching one to merge up the flavor ladder — Lemon → Lime → Berry → Grape → Cola → Melon → Cherry → Peach → Rainbow!</p>
+  <h2>How to Play</h2>
+  <ul>
+    <li><strong>Hold/Press</strong> anywhere to activate the magnet.</li>
+    <li>The magnet grabs the nearest gummy within range.</li>
+    <li><strong>Release</strong> to drop the gummy.</li>
+    <li>Drop onto a <strong>matching flavor</strong> to merge them into the next tier.</li>
+    <li>Chain merges within 1 second for a <strong>combo multiplier</strong>!</li>
+    <li>Watch your energy bar — holding too long drains it.</li>
+  </ul>
+  <h2>FAQ</h2>
+  <div class="faq-item"><p><strong>What happens if gummies pile up?</strong> Any gummy touching the danger zone for too long ends the game. Keep merging!</p></div>
+  <div class="faq-item"><p><strong>How is score calculated?</strong> Each merge scores points based on the new tier. Higher tiers and combos multiply your score.</p></div>
+  <div class="faq-item"><p><strong>Can I play on mobile?</strong> Yes — Gummy Merge is fully touch-enabled and works on any modern browser.</p></div>
+</section>
+<script>
+(function(){
+'use strict';
+
+// ── Audio ────────────────────────────────────────────────────────────────────
+let audioCtx = null;
+function getAudio(){
+  if(!audioCtx) try{ audioCtx = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){}
+  return audioCtx;
+}
+function playPop(freq=440, dur=0.07, vol=0.18){
+  const ctx = getAudio(); if(!ctx) return;
+  try{
+    const osc=ctx.createOscillator(), g=ctx.createGain();
+    osc.connect(g); g.connect(ctx.destination);
+    osc.type='sine'; osc.frequency.setValueAtTime(freq,ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(freq*0.4, ctx.currentTime+dur);
+    g.gain.setValueAtTime(vol,ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001,ctx.currentTime+dur);
+    osc.start(ctx.currentTime); osc.stop(ctx.currentTime+dur);
+  }catch(e){}
+}
+function playMerge(tier){
+  const ctx = getAudio(); if(!ctx) return;
+  const freqs=[330,370,415,494,587,659,784,880,988];
+  const f=freqs[Math.min(tier,freqs.length-1)];
+  try{
+    [f, f*1.26].forEach((fr,i)=>{
+      const osc=ctx.createOscillator(), g=ctx.createGain();
+      osc.connect(g); g.connect(ctx.destination);
+      osc.type=i===0?'sine':'triangle';
+      osc.frequency.value=fr;
+      const t=ctx.currentTime+i*0.04;
+      g.gain.setValueAtTime(0.22,t);
+      g.gain.exponentialRampToValueAtTime(0.001,t+0.22);
+      osc.start(t); osc.stop(t+0.25);
+    });
+  }catch(e){}
+}
+
+// ── Canvas Setup ─────────────────────────────────────────────────────────────
+const canvas = document.getElementById('game-canvas');
+const ctx = canvas.getContext('2d');
+
+// Flavor ladder
+const FLAVORS = [
+  {name:'Lemon',   icon:'lemon'},
+  {name:'Lime',    icon:'lime'},
+  {name:'Berry',   icon:'berry'},
+  {name:'Grape',   icon:'grape'},
+  {name:'Cola',    icon:'cola'},
+  {name:'Melon',   icon:'melon'},
+  {name:'Cherry',  icon:'cherry'},
+  {name:'Peach',   icon:'peach'},
+  {name:'Rainbow', icon:'rainbow'},
+  {name:'Crystal', icon:'crystal'},
+];
+const MAX_TIER = 9;
+
+// ── State ─────────────────────────────────────────────────────────────────────
+let W, H; // CSS pixels
+let dpr;
+let state = 'start'; // 'start'|'playing'|'gameover'
+let gummies = [];
+let particles = [];
+let rings = [];
+let score = 0;
+let bestScore = parseInt(localStorage.getItem('gm_highscore_v1')||'0');
+let highestTier = 0;
+let newBest = false;
+let runHue0 = 0;
+let gameTime = 0;
+let spawnTimer = 0;
+let nextId = 0;
+let energy = 1;
+let magnetActive = false;
+let magnetX = 0, magnetY = 0;
+let targetId = null;
+let comboCount = 0;
+let comboTimer = 0;
+let shakeAmp = 0, shakeDur = 0, shakeTimer = 0;
+let trailPos = []; // last 6 pointer positions
+let lastTime = 0;
+
+// Responsive sizing
+function resize(){
+  const wrap = document.getElementById('game-wrap');
+  const maxW = Math.min(420, window.innerWidth);
+  const maxH = Math.min(750, window.innerHeight * 0.88);
+  const aspect = 420/750;
+  let cw = maxW, ch = cw / aspect;
+  if(ch > maxH){ ch = maxH; cw = ch * aspect; }
+  wrap.style.width = cw + 'px';
+  wrap.style.height = ch + 'px';
+  canvas.style.width = cw + 'px';
+  canvas.style.height = ch + 'px';
+  dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(cw * dpr);
+  canvas.height = Math.round(ch * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  W = cw; H = ch;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ── Jar geometry ──────────────────────────────────────────────────────────────
+const JAR_L = 18, JAR_R_PAD = 18;
+function jarRight(){ return W - JAR_R_PAD; }
+function rimY(){ return 58; }
+function floorY(){ return H - 24; }
+function trashY(){
+  const base = H - 110;
+  const creep = Math.max(0, (gameTime - 30) * 0.18);
+  return base - Math.min(creep, 26);
+}
+
+// ── Grid broadphase ────────────────────────────────────────────────────────────
+const CELL = 48;
+let grid = {};
+function gridKey(cx,cy){ return cx+'_'+cy; }
+function buildGrid(){
+  grid = {};
+  for(const g of gummies){
+    const cx = Math.floor(g.x/CELL), cy = Math.floor(g.y/CELL);
+    const k = gridKey(cx,cy);
+    if(!grid[k]) grid[k]=[];
+    grid[k].push(g);
+  }
+}
+function getNeighbors(x,y,radius){
+  const out=[];
+  const r=Math.ceil(radius/CELL)+1;
+  const cx0=Math.floor(x/CELL), cy0=Math.floor(y/CELL);
+  for(let dx=-r;dx<=r;dx++) for(let dy=-r;dy<=r;dy++){
+    const k=gridKey(cx0+dx,cy0+dy);
+    if(grid[k]) for(const g of grid[k]) out.push(g);
+  }
+  return out;
+}
+
+// ── Gummy creation ────────────────────────────────────────────────────────────
+function makeTierHue(tier){
+  return (runHue0 + tier * 38) % 360;
+}
+function spawnGummy(){
+  const t = gameTime;
+  const maxT = Math.min(5, Math.floor(t/12));
+  // weighted selection
+  let weights = [];
+  for(let k=0; k<=maxT; k++) weights.push(1/(1+k*0.85));
+  const total = weights.reduce((a,b)=>a+b,0);
+  let r = Math.random()*total, tier=0;
+  for(let k=0;k<=maxT;k++){ r-=weights[k]; if(r<=0){tier=k;break;} }
+  const jL = JAR_L, jR = jarRight();
+  const radius = 14 + tier*4;
+  const x = jL + radius + Math.random()*(jR - jL - radius*2);
+  const spawnVy = 40 + Math.random()*60 + 0.9*t;
+  const vx = (Math.random()-0.5)*44;
+  gummies.push({
+    id: nextId++, tier, x, y: rimY()-10,
+    vx, vy: spawnVy, r: radius,
+    hue: makeTierHue(tier),
+    held: false, lockable: true,
+    dangerT: 0, overflowT: 0,
+    squash: 1, mergePulse: 0,
+    trail: []
+  });
+}
+
+// ── Particle helpers ───────────────────────────────────────────────────────────
+function spawnCrumbs(x,y,tier,hue){
+  const n = Math.min(22, 14 + tier*2);
+  for(let i=0;i<n;i++){
+    const angle = Math.random()*Math.PI*2;
+    const speed = 60 + Math.random()*220;
+    particles.push({
+      x,y,
+      vx: Math.cos(angle)*speed,
+      vy: Math.sin(angle)*speed - 80,
+      r: 3+Math.random()*4,
+      hue: hue + (Math.random()-0.5)*25,
+      ttl: 0.45+Math.random()*0.30,
+      age: 0,
+      type: 'crumb'
+    });
+  }
+}
+function spawnRing(x,y,tier,hue){
+  rings.push({x,y,r:8,hue,tier,age:0,ttl:0.28,vr:420+tier*35});
+}
+
+// ── Merge logic ────────────────────────────────────────────────────────────────
+function tryMerge(a, b){
+  if(a.tier !== b.tier) return false;
+  if(!a.lockable || !b.lockable) return false;
+  const dx=a.x-b.x, dy=a.y-b.y;
+  const dist=Math.sqrt(dx*dx+dy*dy);
+  if(dist > (a.r+b.r)*0.72) return false;
+  if(a.held && b.held) return false;
+  return true;
+}
+function doMerge(a, b){
+  const mx=(a.x+b.x)*0.5, my=(a.y+b.y)*0.5;
+  const newTier = Math.min(MAX_TIER, a.tier+1);
+  const newHue = makeTierHue(newTier);
+  // Remove both
+  gummies = gummies.filter(g=>g!==a && g!==b);
+  if(targetId===a.id || targetId===b.id){ targetId=null; }
+  // Spawn merged
+  gummies.push({
+    id:nextId++, tier:newTier, x:mx, y:my,
+    vx:0, vy:-140, r:14+newTier*4,
+    hue:newHue,
+    held:false, lockable:true,
+    dangerT:0, overflowT:0,
+    squash:1.4, mergePulse:1,
+    trail:[]
+  });
+  // Particles + ring
+  spawnCrumbs(mx,my,newTier,newHue);
+  spawnRing(mx,my,newTier,newHue);
+  // Shake
+  const amp = Math.min(6, 1.5+newTier*0.6);
+  const dur = Math.min(0.22, 0.14+newTier*0.01);
+  triggerShake(amp,dur);
+  // Score
+  if(comboTimer>0) comboCount++; else comboCount=0;
+  comboTimer = 1.05;
+  const pts = Math.floor((20*(newTier+1))*(1+comboCount*0.5));
+  score += pts;
+  if(newTier > highestTier) highestTier = newTier;
+  playMerge(newTier);
+  return true;
+}
+
+// ── Shake ────────────────────────────────────────────────────────────────────
+function triggerShake(amp,dur){ shakeAmp=amp; shakeDur=dur; shakeTimer=dur; }
+
+// ── Input ─────────────────────────────────────────────────────────────────────
+function pointerToCanvas(e){
+  const rect = canvas.getBoundingClientRect();
+  const touch = e.touches ? e.touches[0] : e;
+  return {
+    x: (touch.clientX - rect.left) * (W / rect.width),
+    y: (touch.clientY - rect.top)  * (H / rect.height)
+  };
+}
+
+canvas.addEventListener('pointerdown', e=>{
+  e.preventDefault();
+  if(state==='start'){ startGame(); return; }
+  if(state==='gameover'){ startGame(); return; }
+  const p = pointerToCanvas(e);
+  magnetX=p.x; magnetY=p.y;
+  magnetActive=true;
+  trailPos=[];
+  // Lock onto nearest lockable gummy within grabRadius=52
+  if(energy>0.08){
+    let best=null, bestD=52;
+    for(const g of gummies){
+      if(!g.lockable) continue;
+      const dx=g.x-p.x, dy=g.y-p.y;
+      const d=Math.sqrt(dx*dx+dy*dy);
+      if(d<bestD){ bestD=d; best=g; }
+    }
+    if(best){ best.held=true; targetId=best.id; }
+  }
+}, {passive:false});
+
+canvas.addEventListener('pointermove', e=>{
+  e.preventDefault();
+  if(state!=='playing') return;
+  const p = pointerToCanvas(e);
+  magnetX=p.x; magnetY=p.y;
+  trailPos.push({x:p.x,y:p.y});
+  if(trailPos.length>6) trailPos.shift();
+}, {passive:false});
+
+canvas.addEventListener('pointerup', e=>{
+  e.preventDefault();
+  if(state!=='playing') return;
+  releaseMagnet();
+}, {passive:false});
+
+canvas.addEventListener('pointercancel', e=>{
+  e.preventDefault();
+  if(state!=='playing') return;
+  releaseMagnet();
+}, {passive:false});
+
+function releaseMagnet(){
+  magnetActive=false;
+  if(targetId!==null){
+    const g = gummies.find(x=>x.id===targetId);
+    if(g){
+      g.held=false;
+      g.vy += 90;
+      g.vx *= 0.6;
+    }
+  }
+  targetId=null;
+  trailPos=[];
+}
+
+window.addEventListener('keydown', e=>{
+  if(e.code==='Space'||e.code==='Enter'){
+    e.preventDefault();
+    if(state==='start'||state==='gameover'){ startGame(); return; }
+  }
+});
+
+// ── Game lifecycle ─────────────────────────────────────────────────────────────
+function startGame(){
+  getAudio(); // unlock audio context on first interaction
+  gummies=[];
+  particles=[];
+  rings=[];
+  score=0;
+  highestTier=0;
+  newBest=false;
+  gameTime=0;
+  spawnTimer=0;
+  nextId=0;
+  energy=1;
+  magnetActive=false;
+  targetId=null;
+  comboCount=0;
+  comboTimer=0;
+  shakeAmp=0; shakeDur=0; shakeTimer=0;
+  trailPos=[];
+  runHue0 = Math.random()*360;
+  state='playing';
+  // spawn a few starter gummies
+  for(let i=0;i<3;i++) spawnGummy();
+}
+
+function endGame(){
+  state='gameover';
+  if(score>bestScore){ bestScore=score; newBest=true; localStorage.setItem('gm_highscore_v1',bestScore); }
+  triggerShake(7, 0.35);
+  playPop(180,0.3,0.3);
+}
+
+// ── Update ────────────────────────────────────────────────────────────────────
+function update(dt){
+  if(state!=='playing') return;
+  gameTime += dt;
+
+  // Shake decay
+  if(shakeTimer>0){ shakeTimer = Math.max(0, shakeTimer-dt); }
+
+  // Combo decay
+  if(comboTimer>0){ comboTimer-=dt; if(comboTimer<=0){ comboTimer=0; comboCount=0; } }
+
+  // Energy
+  if(magnetActive && energy>0.08){
+    energy = Math.max(0, energy - 0.42*dt);
+  } else {
+    energy = Math.min(1, energy + 0.85*dt);
+  }
+  // Deactivate magnet if energy depleted
+  if(energy<=0.08 && magnetActive && targetId!==null){
+    releaseMagnet();
+  }
+
+  // Spawn gummies
+  const spawnInterval = Math.max(0.38, 1.05 - 0.0105*gameTime);
+  spawnTimer += dt;
+  if(spawnTimer >= spawnInterval){ spawnTimer=0; spawnGummy(); }
+
+  const jL=JAR_L, jR=jarRight(), rY=rimY(), fY=floorY();
+
+  // Physics per gummy
+  for(const g of gummies){
+    if(g.held){
+      // Critically damped spring towards magnet (clamped inside jar)
+      const tx = Math.max(jL+g.r, Math.min(jR-g.r, magnetX));
+      const ty = Math.max(rY+g.r, Math.min(fY-g.r, magnetY));
+      const k=46, c=12;
+      const ax=(tx-g.x)*k - g.vx*c;
+      const ay=(ty-g.y)*k - g.vy*c;
+      g.vx += ax*dt;
+      g.vy += ay*dt;
+      // Store trail
+      g.trail.push({x:g.x,y:g.y});
+      if(g.trail.length>6) g.trail.shift();
+    } else {
+      g.vy += 520*dt; // gravity
+      g.trail=[];
+    }
+    // Drag
+    g.vx *= Math.pow(0.18, dt);
+    if(!g.held) g.vy *= Math.pow(0.65, dt);
+
+    g.x += g.vx*dt;
+    g.y += g.vy*dt;
+
+    // Wall bounce
+    if(g.x-g.r < jL){ g.x=jL+g.r; g.vx=Math.abs(g.vx)*0.5; }
+    if(g.x+g.r > jR){ g.x=jR-g.r; g.vx=-Math.abs(g.vx)*0.5; }
+    // Floor bounce
+    if(g.y+g.r > fY){
+      g.y=fY-g.r;
+      g.vy=-Math.abs(g.vy)*0.35;
+      g.vx*=0.85;
+      g.squash=1.35;
+      playPop(200+g.tier*30, 0.04, 0.1);
+    }
+    // Squash decay
+    g.squash += (1-g.squash)*Math.min(1, dt*14);
+    g.mergePulse = Math.max(0, g.mergePulse - dt*3);
+  }
+
+  // Build grid
+  buildGrid();
+
+  // Collisions between gummies
+  for(let i=0;i<gummies.length;i++){
+    const a=gummies[i];
+    const neighbors=getNeighbors(a.x,a.y,a.r*2+CELL);
+    for(const b of neighbors){
+      if(b.id<=a.id) continue;
+      const dx=b.x-a.x, dy=b.y-a.y;
+      const distSq=dx*dx+dy*dy;
+      const minDist=a.r+b.r;
+      if(distSq<minDist*minDist && distSq>0.001){
+        const dist=Math.sqrt(distSq);
+        const overlap=minDist-dist;
+        const nx=dx/dist, ny=dy/dist;
+        if(!a.held && !b.held){
+          a.x -= nx*overlap*0.5; a.y -= ny*overlap*0.5;
+          b.x += nx*overlap*0.5; b.y += ny*overlap*0.5;
+          const rv=(b.vx-a.vx)*nx+(b.vy-a.vy)*ny;
+          if(rv<0){
+            const imp=rv*0.4;
+            a.vx -= imp*nx*0.5; a.vy -= imp*ny*0.5;
+            b.vx += imp*nx*0.5; b.vy += imp*ny*0.5;
+          }
+        } else if(a.held){
+          b.x += nx*overlap; b.y += ny*overlap;
+        } else if(b.held){
+          a.x -= nx*overlap; a.y -= ny*overlap;
+        }
+      }
+    }
+  }
+
+  // Merge checks
+  const tY = trashY();
+  let merged = true;
+  while(merged){
+    merged=false;
+    buildGrid();
+    outer:for(let i=0;i<gummies.length;i++){
+      const a=gummies[i];
+      const neighbors=getNeighbors(a.x,a.y,a.r*2+8);
+      for(const b of neighbors){
+        if(b.id<=a.id) continue;
+        if(tryMerge(a,b)){ doMerge(a,b); merged=true; break outer; }
+      }
+    }
+  }
+
+  // Merge-ready highlight
+  const held = gummies.find(g=>g.id===targetId);
+  if(held){
+    for(const g of gummies){
+      if(g===held) continue;
+      if(g.tier!==held.tier) continue;
+      const dx=g.x-held.x, dy=g.y-held.y;
+      const d=Math.sqrt(dx*dx+dy*dy);
+      if(d<(g.r+held.r)*0.9){ g.mergePulse=1; held.mergePulse=1; }
+    }
+  }
+
+  // Danger / overflow checks
+  const trashBandTop = tY-6;
+  for(const g of gummies){
+    // Trash danger
+    if(g.y+g.r > trashBandTop){
+      g.dangerT += dt;
+      if(g.dangerT >= 1.0){ endGame(); return; }
+    } else {
+      g.dangerT = Math.max(0, g.dangerT - 2.5*dt);
+    }
+    // Overflow danger
+    if(g.y-g.r < rimY()-18){
+      g.overflowT += dt;
+      if(g.overflowT >= 0.5){ endGame(); return; }
+    } else {
+      g.overflowT = Math.max(0, g.overflowT - 2.0*dt);
+    }
+  }
+
+  // Update particles
+  for(const p of particles){
+    p.age += dt;
+    p.vy += 620*dt;
+    p.x += p.vx*dt;
+    p.y += p.vy*dt;
+    p.vx *= Math.pow(0.3, dt);
+  }
+  particles = particles.filter(p=>p.age<p.ttl);
+
+  // Update rings
+  for(const r of rings){
+    r.age += dt;
+    r.r += r.vr*dt;
+  }
+  rings = rings.filter(r=>r.age<r.ttl);
+}
+
+// ── Draw helpers ───────────────────────────────────────────────────────────────
+function drawRoundRect(x,y,w,h,rad){
+  ctx.beginPath();
+  ctx.moveTo(x+rad,y);
+  ctx.lineTo(x+w-rad,y);
+  ctx.quadraticCurveTo(x+w,y,x+w,y+rad);
+  ctx.lineTo(x+w,y+h-rad);
+  ctx.quadraticCurveTo(x+w,y+h,x+w-rad,y+h);
+  ctx.lineTo(x+rad,y+h);
+  ctx.quadraticCurveTo(x,y+h,x,y+h-rad);
+  ctx.lineTo(x,y+rad);
+  ctx.quadraticCurveTo(x,y,x+rad,y);
+  ctx.closePath();
+}
+
+function drawGummyIcon(tier, x, y, r, alpha){
+  ctx.save();
+  ctx.globalAlpha = alpha * 0.85;
+  ctx.strokeStyle='rgba(255,255,255,0.75)';
+  ctx.lineWidth=1.5;
+  ctx.lineCap='round';
+  const s=r*0.48;
+  switch(tier%10){
+    case 0: // Lemon - wedge shape
+      ctx.beginPath();
+      ctx.arc(x,y,s,0,Math.PI*2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x,y-s);ctx.lineTo(x,y+s);
+      ctx.stroke();
+      break;
+    case 1: // Lime - dot circle
+      ctx.beginPath();
+      ctx.arc(x,y,s,0,Math.PI*2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x,y,s*0.3,0,Math.PI*2);
+      ctx.fill();
+      break;
+    case 2: // Berry - two circles
+      ctx.beginPath();
+      ctx.arc(x-s*0.38,y+s*0.2,s*0.5,0,Math.PI*2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x+s*0.38,y+s*0.2,s*0.5,0,Math.PI*2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x,y-s*0.25,s*0.5,0,Math.PI*2);
+      ctx.stroke();
+      break;
+    case 3: // Grape - cluster
+      for(let i=0;i<3;i++){
+        const ax=x+([-s*0.5,0,s*0.5][i]),ay=y+(i===1?-s*0.3:s*0.1);
+        ctx.beginPath(); ctx.arc(ax,ay,s*0.38,0,Math.PI*2); ctx.stroke();
+      }
+      break;
+    case 4: // Cola - swirl
+      ctx.beginPath();
+      for(let a=0;a<Math.PI*3;a+=0.1){
+        const rad2=s*0.15+a*s*0.1;
+        const px=x+Math.cos(a)*rad2, py=y+Math.sin(a)*rad2;
+        if(a===0) ctx.moveTo(px,py); else ctx.lineTo(px,py);
+      }
+      ctx.stroke();
+      break;
+    case 5: // Melon - half circle lines
+      ctx.beginPath();
+      ctx.arc(x,y,s,Math.PI,0);
+      ctx.stroke();
+      for(let i=0;i<3;i++){
+        const xi=x+(i-1)*s*0.5;
+        ctx.beginPath();
+        ctx.moveTo(xi,y);
+        ctx.lineTo(xi,y+s*(0.5+i*0.1));
+        ctx.stroke();
+      }
+      break;
+    case 6: // Cherry - two dots + stem
+      ctx.beginPath();
+      ctx.moveTo(x,y-s*0.6);
+      ctx.bezierCurveTo(x+s*0.4,y-s*1.0,x+s*0.8,y-s*0.5,x+s*0.4,y-s*0.1);
+      ctx.stroke();
+      ctx.beginPath(); ctx.arc(x-s*0.15,y+s*0.05,s*0.42,0,Math.PI*2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(x+s*0.5,y+s*0.1,s*0.38,0,Math.PI*2); ctx.stroke();
+      break;
+    case 7: // Peach - circle + leaf
+      ctx.beginPath(); ctx.arc(x,y+s*0.1,s*0.7,0,Math.PI*2); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x,y-s*0.6);
+      ctx.bezierCurveTo(x+s*0.5,y-s*1.1,x+s*0.7,y-s*0.5,x,y-s*0.6);
+      ctx.fill();
+      break;
+    case 8: // Rainbow - arc bands
+      for(let i=0;i<3;i++){
+        ctx.beginPath();
+        ctx.arc(x,y+s*0.2,(0.4+i*0.2)*s,Math.PI,0);
+        ctx.stroke();
+      }
+      break;
+    case 9: // Crystal - star/diamond
+      ctx.beginPath();
+      for(let i=0;i<8;i++){
+        const a=i*Math.PI/4, r2=i%2===0?s:s*0.4;
+        if(i===0) ctx.moveTo(x+Math.cos(a)*r2,y+Math.sin(a)*r2);
+        else ctx.lineTo(x+Math.cos(a)*r2,y+Math.sin(a)*r2);
+      }
+      ctx.closePath(); ctx.stroke();
+      break;
+  }
+  ctx.restore();
+}
+
+function drawGummy(g){
+  const sx=1, sy=g.squash<1?g.squash:2-g.squash;
+  const scaleX=1+(1/g.squash-1)*0.5;
+  const scaleY=g.squash;
+  ctx.save();
+  ctx.translate(g.x, g.y);
+  ctx.scale(scaleX, scaleY);
+  // Merge pulse ring
+  if(g.mergePulse>0){
+    ctx.beginPath();
+    ctx.arc(0,0,g.r+4+g.mergePulse*6,0,Math.PI*2);
+    ctx.strokeStyle=`hsla(${g.hue},100%,80%,${g.mergePulse*0.7})`;
+    ctx.lineWidth=2.5;
+    ctx.stroke();
+  }
+  // Main gummy body gradient
+  const grad = ctx.createRadialGradient(-g.r*0.25,-g.r*0.3,g.r*0.1,0,0,g.r);
+  grad.addColorStop(0,`hsla(${g.hue},90%,80%,0.98)`);
+  grad.addColorStop(0.5,`hsla(${g.hue},85%,58%,0.97)`);
+  grad.addColorStop(1,`hsla(${g.hue},75%,36%,0.95)`);
+  // Danger flash
+  let dangerOverlay = 0;
+  if(g.dangerT>0) dangerOverlay=g.dangerT;
+  if(g.overflowT>0) dangerOverlay=Math.max(dangerOverlay,g.overflowT*2);
+  ctx.beginPath();
+  ctx.arc(0,0,g.r,0,Math.PI*2);
+  ctx.fillStyle=grad;
+  ctx.fill();
+  if(dangerOverlay>0){
+    ctx.fillStyle=`rgba(255,60,60,${dangerOverlay*0.5})`;
+    ctx.fill();
+  }
+  // Sheen
+  ctx.beginPath();
+  ctx.ellipse(-g.r*0.2,-g.r*0.28,g.r*0.32,g.r*0.18,Math.PI*0.3,0,Math.PI*2);
+  ctx.fillStyle='rgba(255,255,255,0.32)';
+  ctx.fill();
+  // Icon
+  ctx.restore();
+  drawGummyIcon(g.tier, g.x, g.y, g.r, 1);
+  // Held indicator dot on top
+  if(g.held){
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(g.x, g.y-g.r-4, 4, 0, Math.PI*2);
+    ctx.fillStyle='rgba(255,255,200,0.9)';
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawTrail(g){
+  if(!g.held || g.trail.length<2) return;
+  ctx.save();
+  for(let i=1;i<g.trail.length;i++){
+    const alpha=(i/g.trail.length)*0.25;
+    const sr=g.r*(i/g.trail.length)*0.55;
+    ctx.beginPath();
+    ctx.arc(g.trail[i].x, g.trail[i].y, sr, 0, Math.PI*2);
+    ctx.fillStyle=`hsla(${g.hue},80%,70%,${alpha})`;
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// ── Main Draw ──────────────────────────────────────────────────────────────────
+function draw(){
+  ctx.clearRect(0,0,W,H);
+
+  // 1) Background
+  const bg=ctx.createLinearGradient(0,0,0,H);
+  bg.addColorStop(0,'#1a0a2e');
+  bg.addColorStop(1,'#0d0620');
+  ctx.fillStyle=bg;
+  ctx.fillRect(0,0,W,H);
+
+  if(state==='start'){
+    drawStartScreen();
+    return;
+  }
+  if(state==='gameover'){
+    drawGameWorld();
+    drawGameOver();
+    return;
+  }
+
+  drawGameWorld();
+  drawHUD();
+}
+
+function getShakeOffset(){
+  if(shakeTimer<=0) return {sx:0,sy:0};
+  const t=shakeTimer/shakeDur;
+  const amp=shakeAmp*t;
+  return {
+    sx:(Math.random()-0.5)*amp*2,
+    sy:(Math.random()-0.5)*amp*2
+  };
+}
+
+function drawGameWorld(){
+  const {sx,sy}=getShakeOffset();
+  ctx.save();
+  ctx.translate(sx,sy);
+
+  const jL=JAR_L, jR=jarRight(), rY=rimY(), fY=floorY();
+  const jarW=jR-jL, jarH=fY-rY;
+
+  // 2) Jar interior
+  const jarGrad=ctx.createLinearGradient(jL,rY,jR,rY);
+  jarGrad.addColorStop(0,'rgba(80,40,160,0.35)');
+  jarGrad.addColorStop(0.5,'rgba(120,60,200,0.18)');
+  jarGrad.addColorStop(1,'rgba(80,40,160,0.35)');
+  drawRoundRect(jL,rY,jarW,jarH,12);
+  ctx.fillStyle=jarGrad;
+  ctx.fill();
+  ctx.strokeStyle='rgba(180,140,255,0.45)';
+  ctx.lineWidth=2;
+  ctx.stroke();
+
+  // Rim lip
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(jL-6,rY);ctx.lineTo(jR+6,rY);
+  ctx.strokeStyle='rgba(200,160,255,0.5)';ctx.lineWidth=3;ctx.stroke();
+  ctx.restore();
+
+  // 3) Trash line
+  const tY=trashY();
+  const dangerPulse = 0.5+0.5*Math.sin(Date.now()*0.006);
+  ctx.save();
+  ctx.setLineDash([6,6]);
+  ctx.beginPath();
+  ctx.moveTo(jL,tY); ctx.lineTo(jR,tY);
+  ctx.strokeStyle=`rgba(255,80,80,${0.5+dangerPulse*0.4})`;
+  ctx.lineWidth=2;
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // Trash zone tint
+  ctx.fillStyle=`rgba(255,40,40,${0.04+dangerPulse*0.04})`;
+  ctx.fillRect(jL,tY,jarW,fY-tY);
+  // Label
+  ctx.fillStyle=`rgba(255,100,100,${0.5+dangerPulse*0.3})`;
+  ctx.font=`bold 10px Arial`;
+  ctx.textAlign='right';
+  ctx.fillText('DANGER',jR-4,tY-4);
+  ctx.restore();
+
+  // 4) Particles (behind gummies)
+  for(const p of particles){
+    const alpha=(1-p.age/p.ttl)*0.85;
+    ctx.save();
+    ctx.globalAlpha=alpha;
+    ctx.beginPath();
+    ctx.arc(p.x,p.y,p.r,0,Math.PI*2);
+    ctx.fillStyle=`hsl(${p.hue},80%,65%)`;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 5) Gummies - non-held first
+  const heldG = gummies.find(g=>g.held);
+  for(const g of gummies){
+    if(g.held) continue;
+    drawTrail(g);
+    drawGummy(g);
+  }
+  if(heldG){
+    drawTrail(heldG);
+    drawGummy(heldG);
+  }
+
+  // 6) Ring shockwaves
+  for(const ring of rings){
+    const alpha=(1-ring.age/ring.ttl)*0.65;
+    ctx.save();
+    ctx.globalAlpha=alpha;
+    ctx.beginPath();
+    ctx.arc(ring.x,ring.y,ring.r,0,Math.PI*2);
+    ctx.strokeStyle=`hsl(${ring.hue},90%,75%)`;
+    ctx.lineWidth=3+ring.tier*0.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Magnet visual when active
+  if(magnetActive && energy>0.08){
+    ctx.save();
+    const pulse=0.7+0.3*Math.sin(Date.now()*0.012);
+    ctx.globalAlpha=0.7*pulse;
+    // Grab radius circle
+    ctx.beginPath();
+    ctx.arc(magnetX,magnetY,52,0,Math.PI*2);
+    ctx.strokeStyle=`rgba(255,240,100,0.4)`;
+    ctx.lineWidth=1.5;
+    ctx.stroke();
+    // Center dot
+    ctx.beginPath();
+    ctx.arc(magnetX,magnetY,5,0,Math.PI*2);
+    ctx.fillStyle='rgba(255,240,100,0.9)';
+    ctx.fill();
+    // Magnet U shape
+    ctx.restore();
+    ctx.save();
+    ctx.translate(magnetX,magnetY-9);
+    ctx.strokeStyle='rgba(255,220,80,0.85)';
+    ctx.lineWidth=2.5;
+    ctx.beginPath();
+    ctx.moveTo(-5,0); ctx.lineTo(-5,5); ctx.arc(0,5,5,Math.PI,0); ctx.lineTo(5,0);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+function drawHUD(){
+  // Score
+  ctx.save();
+  ctx.font='bold 22px Arial';
+  ctx.fillStyle='rgba(255,255,255,0.92)';
+  ctx.textAlign='center';
+  ctx.fillText(score, W/2, 36);
+  // Best
+  ctx.font='11px Arial';
+  ctx.fillStyle='rgba(180,160,220,0.75)';
+  ctx.textAlign='right';
+  ctx.fillText('BEST '+bestScore, W-22, 22);
+  // Flavor
+  ctx.textAlign='left';
+  ctx.fillStyle='rgba(180,160,220,0.75)';
+  ctx.fillText('TOP: '+FLAVORS[Math.min(highestTier,FLAVORS.length-1)].name.toUpperCase(), 22, 22);
+  // Combo
+  if(comboCount>0 && comboTimer>0){
+    const alpha=Math.min(1,comboTimer*3);
+    ctx.font=`bold ${14+comboCount*2}px Arial`;
+    ctx.globalAlpha=alpha;
+    ctx.fillStyle='#ffe85a';
+    ctx.textAlign='center';
+    ctx.fillText('x'+(comboCount+1)+' COMBO!', W/2, rimY()+20);
+    ctx.globalAlpha=1;
+  }
+  // Energy bar
+  const bx=JAR_L, by=H-18, bw=W-JAR_L*2, bh=8;
+  ctx.fillStyle='rgba(0,0,0,0.5)';
+  ctx.fillRect(bx,by,bw,bh);
+  const eColor=energy>0.5?`hsl(${100+energy*60},85%,55%)`:'hsl(25,90%,55%)';
+  ctx.fillStyle=eColor;
+  ctx.fillRect(bx,by,bw*energy,bh);
+  ctx.strokeStyle='rgba(180,140,255,0.4)';
+  ctx.lineWidth=1;
+  ctx.strokeRect(bx,by,bw,bh);
+  ctx.font='9px Arial';
+  ctx.fillStyle='rgba(200,180,240,0.7)';
+  ctx.textAlign='center';
+  ctx.fillText('ENERGY',W/2,H-20);
+  ctx.restore();
+}
+
+function drawStartScreen(){
+  ctx.save();
+  // Title glow
+  ctx.shadowColor='#c080ff';
+  ctx.shadowBlur=30;
+  ctx.font='bold 42px Arial';
+  ctx.fillStyle='#e8c8ff';
+  ctx.textAlign='center';
+  ctx.fillText('Gummy', W/2, H*0.32);
+  ctx.fillText('Merge', W/2, H*0.32+50);
+  ctx.shadowBlur=0;
+  // Animated gummies preview
+  const now=Date.now()/1000;
+  const demoTiers=[0,1,2,3,4];
+  demoTiers.forEach((t,i)=>{
+    const angle=-Math.PI/2 + (i/(demoTiers.length))*Math.PI*2 + now*0.5;
+    const cx=W/2+Math.cos(angle)*60, cy=H*0.6+Math.sin(angle)*40;
+    const hue=makeTierHue(t);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx,cy,14+t*3,0,Math.PI*2);
+    const g2=ctx.createRadialGradient(cx-4,cy-4,2,cx,cy,14+t*3);
+    g2.addColorStop(0,`hsl(${hue},90%,80%)`);
+    g2.addColorStop(1,`hsl(${hue},75%,40%)`);
+    ctx.fillStyle=g2;
+    ctx.fill();
+    ctx.restore();
+    drawGummyIcon(t,cx,cy,14+t*3,0.9);
+  });
+  // Instructions
+  ctx.font='16px Arial';
+  ctx.fillStyle='rgba(220,200,255,0.85)';
+  ctx.fillText('Hold = Magnet  •  Release = Drop', W/2, H*0.78);
+  ctx.fillText('Match gummies to MERGE!', W/2, H*0.78+26);
+  // Tap to start
+  const pulse=0.7+0.3*Math.sin(now*3);
+  ctx.globalAlpha=pulse;
+  ctx.font='bold 18px Arial';
+  ctx.fillStyle='#ffe85a';
+  ctx.fillText('TAP TO START', W/2, H*0.88);
+  ctx.globalAlpha=1;
+  ctx.restore();
+}
+
+function drawGameOver(){
+  ctx.save();
+  ctx.fillStyle='rgba(0,0,0,0.65)';
+  ctx.fillRect(0,0,W,H);
+  ctx.font='bold 36px Arial';
+  ctx.fillStyle='#ff8888';
+  ctx.textAlign='center';
+  ctx.shadowColor='#ff4444';
+  ctx.shadowBlur=20;
+  ctx.fillText('GAME OVER', W/2, H*0.3);
+  ctx.shadowBlur=0;
+  ctx.font='bold 28px Arial';
+  ctx.fillStyle='#e0d0ff';
+  ctx.fillText(score, W/2, H*0.42);
+  ctx.font='14px Arial';
+  ctx.fillStyle='rgba(180,160,220,0.8)';
+  ctx.fillText('SCORE', W/2, H*0.42+18);
+  if(newBest){
+    ctx.font='bold 16px Arial';
+    ctx.fillStyle='#ffe85a';
+    ctx.shadowColor='#ffaa00';
+    ctx.shadowBlur=12;
+    ctx.fillText('NEW BEST!', W/2, H*0.5);
+    ctx.shadowBlur=0;
+  } else {
+    ctx.font='13px Arial';
+    ctx.fillStyle='rgba(160,140,200,0.75)';
+    ctx.fillText('BEST: '+bestScore, W/2, H*0.5);
+  }
+  ctx.font='14px Arial';
+  ctx.fillStyle='rgba(200,180,240,0.8)';
+  ctx.fillText('Top Flavor: '+(FLAVORS[Math.min(highestTier,FLAVORS.length-1)].name), W/2, H*0.57);
+  const pulse=0.7+0.3*Math.sin(Date.now()*0.004);
+  ctx.globalAlpha=pulse;
+  ctx.font='bold 18px Arial';
+  ctx.fillStyle='#ffe85a';
+  ctx.fillText('TAP TO RETRY', W/2, H*0.7);
+  ctx.globalAlpha=1;
+  ctx.restore();
+}
+
+// ── Loop ──────────────────────────────────────────────────────────────────────
+function loop(ts){
+  requestAnimationFrame(loop);
+  const dt = Math.min(0.033, (ts - lastTime)/1000);
+  lastTime = ts;
+  update(dt);
+  draw();
+}
+requestAnimationFrame(ts=>{ lastTime=ts; requestAnimationFrame(loop); });
+
+})();
+</script>
+</body>
+</html>
